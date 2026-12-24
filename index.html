@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>گوسفند دونده</title>
+<style>
+  :root { --ink:#29404a; --ground:#617c45; }
+  * { box-sizing:border-box; }
+  body {
+    margin:0; min-height:100vh; display:grid; place-items:center; padding:18px;
+    font-family:Tahoma, Arial, sans-serif; color:var(--ink);
+    background:linear-gradient(145deg,#d9f4ff,#fff3d8);
+    user-select:none; -webkit-user-select:none; overflow:hidden;
+  }
+  .wrap { width:min(960px,100%); }
+  header { text-align:center; margin-bottom:12px; }
+  h1 { margin:0 0 5px; font-size:clamp(24px,4vw,36px); color:#31566b; }
+  .sub { margin:0; color:#56717d; font-size:14px; }
+  .game-shell {
+    position:relative; overflow:hidden; border:4px solid rgba(255,255,255,.9);
+    border-radius:24px; box-shadow:0 18px 50px #31566b26; background:#8ed8f5;
+  }
+  canvas { display:block; width:100%; height:auto; aspect-ratio: 900 / 360; touch-action:pan-y; }
+  .hud { position:absolute; inset:14px 18px auto; display:flex; justify-content:space-between;
+    direction:ltr; pointer-events:none; font-weight:bold; color:#284657; font-size:16px; }
+  .badge { background:#ffffffc9; border:1px solid #fff; padding:7px 12px; border-radius:999px; }
+  .overlay {
+    position:absolute; inset:0; display:grid; place-items:center; text-align:center;
+    background:linear-gradient(#ffffff55,#ffffff88); padding:8px;
+    overflow-y:auto;
+  }
+  .panel { background:#ffffffed; border:2px solid white; border-radius:22px; padding:14px 20px;
+    box-shadow:0 10px 30px #244b5b25; width:min(520px,96%); max-width:96%; }
+  .panel h2 { margin:0 0 6px; font-size:clamp(18px,3vw,26px); color:#31566b; }
+  .panel p { margin:0 0 10px; line-height:1.55; font-size:clamp(13px,2.1vw,17px); color:#55707a; }
+  button {
+    border:0; border-radius:999px; padding:12px 28px; font: bold 16px Tahoma,Arial;
+    color:white; background:linear-gradient(135deg,#36b978,#218e67); cursor:pointer;
+    box-shadow:0 5px 0 #176b50; touch-action:manipulation;
+  }
+  button:active { transform:translateY(3px); box-shadow:0 2px 0 #176b50; }
+  .controls { display:flex; justify-content:center; gap:12px; margin-top:14px; align-items:center; }
+  .jump { min-width:150px; }
+  .hint { text-align:center; color:#627e88; font-size:13px; margin-top:10px; }
+  @media (max-width:560px) {
+    body { padding:10px; }
+    .game-shell { border-radius:17px; }
+    .hud { inset:8px 9px auto; font-size:13px; }
+    .badge { padding:5px 8px; }
+    .panel { padding:9px 12px; border-radius:16px; }
+    .panel h2 { font-size:19px; }
+    .panel p { font-size:13px; line-height:1.45; margin-bottom:8px; }
+    .panel button { padding:9px 20px; font-size:14px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>🐑 گوسفند دونده</h1>
+    <p class="sub">از روی کاکتوس‌ها بپر و رکوردت رو بساز!</p>
+  </header>
+  <div class="game-shell">
+    <canvas id="game" width="900" height="360" aria-label="بازی گوسفند دونده"></canvas>
+    <div class="hud"><span class="badge" id="score">امتیاز: ۰</span><span class="badge" id="best">رکورد: ۰</span></div>
+    <div class="overlay" id="overlay">
+      <div class="panel">
+        <h2 id="panelTitle">آماده‌ای؟ 🐑</h2>
+        <p id="panelText">با فاصله یا لمس صفحه بپر. نذار گوسفنده به کاکتوس‌ها بخوره!</p>
+        <button id="startBtn">شروع بازی</button>
+      </div>
+    </div>
+  </div>
+  <div class="controls"><button class="jump" id="jumpBtn">پرش! ⬆</button></div>
+  <div class="hint">کامپیوتر: کلید Space یا ↑ &nbsp; | &nbsp; گوشی: لمس صفحه یا دکمه پرش</div>
+</div>
+<script>
+(() => {
+  const canvas = document.getElementById('game'), ctx = canvas.getContext('2d');
+  const overlay = document.getElementById('overlay'), startBtn = document.getElementById('startBtn');
+  const panelTitle = document.getElementById('panelTitle'), panelText = document.getElementById('panelText');
+  const scoreEl = document.getElementById('score'), bestEl = document.getElementById('best');
+  const W=900,H=360, groundY=292;
+  let running=false, over=false, score=0, ending=false, endingStart=0, endingDone=false;
+  let best=0;
+  try { best=Number(localStorage.getItem('sheepRunnerBest')||0); } catch(e) { best=0; }
+  let speed=6, frame=0, spawn=70, obstacles=[], clouds=[], sheep={x:115,y:groundY,vy:0,grounded:true};
+  let nightMix=0, worldTime=0;
+  const toFa=n=>String(Math.floor(n)).replace(/\d/g,d=>'۰۱۲۳۴۵۶۷۸۹'[d]);
+  bestEl.textContent='رکورد: '+toFa(best);
+  for(let i=0;i<6;i++) clouds.push({x:i*190+40,y:35+Math.random()*90,s:.7+Math.random()*.7});
+
+  function roundedRect(x,y,w,h,r,color) {
+    ctx.fillStyle=color; ctx.beginPath(); ctx.roundRect(x,y,w,h,r); ctx.fill();
+  }
+  function drawCloud(x,y,s,alpha=1) {
+    ctx.save(); ctx.globalAlpha=alpha; ctx.fillStyle='#fff';
+    ctx.beginPath(); ctx.arc(x,y,18*s,0,Math.PI*2); ctx.arc(x+20*s,y-10*s,23*s,0,Math.PI*2);
+    ctx.arc(x+44*s,y,18*s,0,Math.PI*2); ctx.arc(x+23*s,y+7*s,20*s,0,Math.PI*2); ctx.fill(); ctx.restore();
+  }
+  function lerp(a,b,t){return a+(b-a)*t}
+  function drawSky() {
+    worldTime += running ? .0008 : 0;
+    nightMix=(Math.sin(worldTime*Math.PI*2-Math.PI/2)+1)/2;
+    const top=[lerp(89,12,nightMix),lerp(195,25,nightMix),lerp(239,58,nightMix)];
+    const bot=[lerp(207,55,nightMix),lerp(239,78,nightMix),lerp(247,119,nightMix)];
+    const g=ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0,`rgb(${top.map(Math.round).join(',')})`);
+    g.addColorStop(.72,`rgb(${bot.map(Math.round).join(',')})`);
+    g.addColorStop(1,nightMix>.5?'#b0a1a0':'#fff0c8');
+    ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+
+    // Tiny stars fade in at night.
+    ctx.save(); ctx.globalAlpha=nightMix*.9; ctx.fillStyle='#fff8d9';
+    for(let i=0;i<42;i++){
+      const x=(i*137+29)%W, y=(i*71+17)%185;
+      ctx.beginPath(); ctx.arc(x,y,(i%4===0)?2:1.15,0,Math.PI*2); ctx.fill();
+    }
+    ctx.restore();
+
+    const sx=760, sy=82;
+    ctx.save(); ctx.globalAlpha=1-nightMix;
+    ctx.fillStyle='#ffe77a'; ctx.shadowColor='#ffe77a'; ctx.shadowBlur=34;
+    ctx.beginPath(); ctx.arc(sx,sy,31,0,Math.PI*2); ctx.fill();
+    ctx.shadowBlur=0; ctx.strokeStyle='#ffe9a1'; ctx.lineWidth=3;
+    for(let a=0;a<8;a++){let ang=a*Math.PI/4;ctx.beginPath();ctx.moveTo(sx+Math.cos(ang)*40,sy+Math.sin(ang)*40);ctx.lineTo(sx+Math.cos(ang)*49,sy+Math.sin(ang)*49);ctx.stroke();}
+    ctx.restore();
+
+    // Crescent moon.
+    ctx.save(); ctx.globalAlpha=nightMix; ctx.fillStyle='#fff5cf';
+    ctx.shadowColor='#fff5cf'; ctx.shadowBlur=18;
+    ctx.beginPath(); ctx.arc(760,82,27,0,Math.PI*2); ctx.fill();
+    ctx.shadowBlur=0; ctx.fillStyle=`rgb(${top.map(Math.round).join(',')})`;
+    ctx.beginPath(); ctx.arc(773,70,24,0,Math.PI*2); ctx.fill(); ctx.restore();
+
+    clouds.forEach(c=>drawCloud(c.x,c.y,c.s,1-nightMix*.78));
+
+    // Far mountains add depth to the side-on landscape.
+    ctx.fillStyle=nightMix>.5?'#344d63':'#9abbd0';
+    ctx.beginPath(); ctx.moveTo(0,254); ctx.lineTo(115,155); ctx.lineTo(205,245);
+    ctx.lineTo(340,142); ctx.lineTo(470,251); ctx.lineTo(610,170);
+    ctx.lineTo(760,250); ctx.lineTo(850,185); ctx.lineTo(900,230);
+    ctx.lineTo(900,310); ctx.lineTo(0,310); ctx.fill();
+    ctx.fillStyle=nightMix>.5?'#426a65':'#83bd86';
+    ctx.beginPath(); ctx.moveTo(0,265); ctx.quadraticCurveTo(170,184,340,258);
+    ctx.quadraticCurveTo(530,175,700,252); ctx.quadraticCurveTo(800,205,900,248);
+    ctx.lineTo(900,310); ctx.lineTo(0,310); ctx.fill();
+  }
+  function drawGround() {
+    ctx.fillStyle=nightMix>.5?'#405d43':'#719b54'; ctx.fillRect(0,groundY,W,H-groundY);
+    ctx.fillStyle=nightMix>.5?'#6c8b5d':'#9dc96e'; ctx.fillRect(0,groundY,W,5);
+    ctx.strokeStyle=nightMix>.5?'#6c865c':'#b8d985'; ctx.lineWidth=2;
+    for(let i=0;i<28;i++){
+      const x=((i*43-frame*speed*.8)%940+940)%940;
+      ctx.beginPath(); ctx.moveTo(x,groundY+18); ctx.lineTo(x-4,groundY+11); ctx.moveTo(x,groundY+18); ctx.lineTo(x+5,groundY+12); ctx.stroke();
+    }
+  }
+  function drawSheep() {
+    const x=sheep.x,y=sheep.y;
+    ctx.save(); ctx.translate(x,y);
+    // Soft layered shadow under the sheep.
+    ctx.fillStyle='#203b3030'; ctx.beginPath(); ctx.ellipse(1,5,45,9,0,0,Math.PI*2); ctx.fill();
+    const legSwing=running&&sheep.grounded?Math.sin(frame*.38)*6:0;
+    // Back legs first, then front legs, for a little depth.
+    [[-21,-legSwing],[1,legSwing],[20,-legSwing]].forEach(([lx,sw],i)=>{
+      ctx.strokeStyle=i===1?'#8a6858':'#765747'; ctx.lineWidth=8; ctx.lineCap='round';
+      ctx.beginPath(); ctx.moveTo(lx,-21); ctx.lineTo(lx+sw*.35,-5); ctx.stroke();
+      ctx.strokeStyle='#514039'; ctx.lineWidth=5;
+      ctx.beginPath(); ctx.moveTo(lx+sw*.35,-5); ctx.lineTo(lx+sw*.35+5,0); ctx.stroke();
+    });
+
+    // Warm shaded fleece, with individual soft curls.
+    const wool=ctx.createRadialGradient(-13,-65,5,0,-43,58);
+    wool.addColorStop(0,'#ffffff'); wool.addColorStop(.72,'#f8f4e9'); wool.addColorStop(1,'#d9d4c8');
+    ctx.fillStyle=wool; ctx.strokeStyle='#d9d4c9'; ctx.lineWidth=1.5;
+    ctx.beginPath(); ctx.ellipse(0,-39,40,29,0,0,Math.PI*2); ctx.fill(); ctx.stroke();
+    [[-27,-47,15],[-14,-60,16],[5,-63,17],[24,-52,16],[-29,-30,14],[-9,-34,16],[12,-31,17],[31,-36,13]].forEach(([px,py,r])=>{
+      const puff=ctx.createRadialGradient(px-5,py-7,1,px,py,r);
+      puff.addColorStop(0,'#fffefa'); puff.addColorStop(.75,'#f8f4e9'); puff.addColorStop(1,'#d8d2c7');
+      ctx.fillStyle=puff; ctx.beginPath(); ctx.arc(px,py,r,0,Math.PI*2); ctx.fill(); ctx.stroke();
+    });
+
+    // Face and ear with soft highlights.
+    const face=ctx.createLinearGradient(28,-72,53,-35);
+    face.addColorStop(0,'#f4d0bd'); face.addColorStop(1,'#d99f89');
+    ctx.fillStyle=face; ctx.strokeStyle='#c98f7c'; ctx.lineWidth=1.5;
+    ctx.beginPath(); ctx.ellipse(34,-53,18,21,.28,0,Math.PI*2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle='#e7ae9b'; ctx.beginPath(); ctx.ellipse(48,-67,7,15,.8,0,Math.PI*2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle='#f6d2c0'; ctx.beginPath(); ctx.ellipse(46,-43,12,8,.2,0,Math.PI*2); ctx.fill();
+    // Eye, glint, nostril and friendly smile.
+    ctx.fillStyle='#332c2b'; ctx.beginPath(); ctx.arc(39,-59,3.4,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#fff'; ctx.beginPath(); ctx.arc(40,-60,1.15,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#9b665b'; ctx.beginPath(); ctx.arc(53,-43,1.3,0,Math.PI*2); ctx.fill();
+    ctx.strokeStyle='#956257'; ctx.lineWidth=1.5; ctx.beginPath(); ctx.arc(47,-44,5,.2,1.3); ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawCactus(o) {
+    const x=o.x,y=groundY;
+    ctx.save(); ctx.translate(x,y);
+    ctx.fillStyle='#1f3b2b30'; ctx.beginPath(); ctx.ellipse(13,3,28,6,0,0,Math.PI*2); ctx.fill();
+    // Slight side shading gives the cactus volume.
+    const grad=ctx.createLinearGradient(0,-70,28,0); grad.addColorStop(0,'#4eaa62'); grad.addColorStop(.55,'#238c50'); grad.addColorStop(1,'#176b45');
+    ctx.fillStyle=grad; ctx.strokeStyle='#176c43'; ctx.lineWidth=2.5;
+    ctx.beginPath(); ctx.roundRect(0,-61,24,61,11); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.roundRect(-14,-42,14,9,5); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.roundRect(-14,-53,9,22,5); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.roundRect(24,-34,13,9,5); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.roundRect(29,-48,9,23,5); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle='#b8e4a8'; ctx.lineWidth=1.4;
+    for(let yy=-52;yy<-8;yy+=13){ctx.beginPath();ctx.moveTo(6,yy);ctx.lineTo(9,yy+4);ctx.stroke();ctx.beginPath();ctx.moveTo(18,yy+3);ctx.lineTo(15,yy+7);ctx.stroke();}
+    ctx.strokeStyle='#a5e0a0'; ctx.lineWidth=2.2; ctx.beginPath(); ctx.moveTo(5,-55); ctx.quadraticCurveTo(2,-34,5,-12); ctx.stroke();
+    ctx.restore();
+  }
+  function drawStable() {
+    // A cozy little wooden stable on the right side of the meadow.
+    ctx.save();
+    ctx.fillStyle='#d9a66b'; ctx.strokeStyle='#875b3c'; ctx.lineWidth=4;
+    ctx.beginPath(); ctx.moveTo(620,220); ctx.lineTo(710,155); ctx.lineTo(800,220); ctx.lineTo(800,292); ctx.lineTo(620,292); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle='#754a35'; ctx.beginPath(); ctx.moveTo(690,292); ctx.lineTo(690,235); ctx.quadraticCurveTo(710,205,730,235); ctx.lineTo(730,292); ctx.fill();
+    ctx.strokeStyle='#f0c58d'; ctx.lineWidth=5; ctx.beginPath(); ctx.moveTo(620,220); ctx.lineTo(710,155); ctx.lineTo(800,220); ctx.stroke();
+    ctx.fillStyle='#fff0c8'; ctx.font='bold 17px Tahoma'; ctx.textAlign='center'; ctx.fillText('طویله',710,247);
+    ctx.restore();
+  }
+  function drawShepherd(x,y,patting=false) {
+    ctx.save(); ctx.translate(x,y);
+    // boots and legs
+    ctx.strokeStyle='#394b55'; ctx.lineWidth=10; ctx.lineCap='round';
+    ctx.beginPath(); ctx.moveTo(-8,-27); ctx.lineTo(-11,-3); ctx.moveTo(9,-27); ctx.lineTo(12,-3); ctx.stroke();
+    ctx.fillStyle='#4b5c68'; ctx.beginPath(); ctx.ellipse(-13,-2,10,5,0,0,Math.PI*2); ctx.ellipse(14,-2,10,5,0,0,Math.PI*2); ctx.fill();
+    // jacket
+    const coat=ctx.createLinearGradient(-18,-82,20,-28); coat.addColorStop(0,'#5d9b78'); coat.addColorStop(1,'#326b58');
+    ctx.fillStyle=coat; ctx.strokeStyle='#285746'; ctx.lineWidth=2;
+    ctx.beginPath(); ctx.roundRect(-20,-83,40,57,12); ctx.fill(); ctx.stroke();
+    // arm reaching down to gently pet the sheep
+    ctx.strokeStyle='#e2b28f'; ctx.lineWidth=9;
+    ctx.beginPath(); ctx.moveTo(-13,-72); ctx.quadraticCurveTo(-31,-58,patting?-20: -2,-48); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(14,-70); ctx.lineTo(25,-48); ctx.stroke();
+    // head and hair
+    ctx.fillStyle='#e8bd9d'; ctx.beginPath(); ctx.arc(0,-99,19,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#594332'; ctx.beginPath(); ctx.arc(0,-106,20,Math.PI,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(-15,-100,7,0,Math.PI*2); ctx.fill();
+    // face
+    ctx.fillStyle='#2e3030'; ctx.beginPath(); ctx.arc(7,-100,2.2,0,Math.PI*2); ctx.fill();
+    ctx.strokeStyle='#9b5e50'; ctx.lineWidth=1.5; ctx.beginPath(); ctx.arc(7,-93,5,.2,1.8); ctx.stroke();
+    // hat
+    ctx.fillStyle='#d4a65d'; ctx.beginPath(); ctx.ellipse(0,-117,25,6,0,0,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(-16,-117); ctx.quadraticCurveTo(-13,-139,0,-139); ctx.quadraticCurveTo(15,-139,16,-117); ctx.fill();
+    ctx.restore();
+  }
+  function drawEndingScene(progress) {
+    drawSky(); drawGround(); drawStable();
+    const p=Math.min(progress,1);
+    // Shepherd waits beside the stable; the sheep approaches, gets a pat, then walks inside.
+    let sheepX, shepherdX=565, shepherdY=groundY;
+    if(progress<2.2) {
+      sheepX=lerp(115,505,progress/2.2);
+      drawSheepAt(sheepX,groundY);
+      drawShepherd(shepherdX, shepherdY, false);
+      ctx.fillStyle='#fff'; ctx.font='bold 19px Tahoma'; ctx.textAlign='center'; ctx.fillText('آفرین قهرمان!',450,65);
+    } else if(progress<4.2) {
+      sheepX=505;
+      drawSheepAt(sheepX,groundY);
+      drawShepherd(shepherdX, shepherdY, true);
+      // little hearts while the shepherd gently pets the sheep
+      ctx.fillStyle='#ef8e9b'; ctx.font='24px Arial';
+      ctx.fillText('♥',475,190+Math.sin(progress*5)*5);
+      ctx.fillText('♥',525,174+Math.sin(progress*4)*5);
+      ctx.fillStyle='#fff'; ctx.font='bold 19px Tahoma'; ctx.fillText('چه گوسفند نازی!',450,65);
+    } else {
+      sheepX=lerp(505,705,Math.min((progress-4.2)/2.5,1));
+      drawSheepAt(sheepX,groundY);
+      drawShepherd(565,groundY,false);
+      if(progress>6.7) {
+        ctx.fillStyle='#fff'; ctx.font='bold 21px Tahoma'; ctx.textAlign='center';
+        ctx.fillText('پایان ماجراجویی! 🐑',450,65);
+      }
+    }
+  }
+  function drawSheepAt(x,y) {
+    const oldX=sheep.x, oldY=sheep.y;
+    sheep.x=x; sheep.y=y; drawSheep();
+    sheep.x=oldX; sheep.y=oldY;
+  }
+  function draw() {
+    drawSky(); drawGround();
+    obstacles.forEach(drawCactus); drawSheep();
+  }
+  function jump() {
+    // During the shepherd ending or after finishing, ignore jump/tap input.
+    // The player can restart only with the explicit restart button.
+    if(ending || over) return;
+    if(!running){ startGame(); return; }
+    if(sheep.grounded){ sheep.vy=-14.5; sheep.grounded=false; }
+  }
+  function startGame(){
+    score=0; speed=6; frame=0; spawn=70; obstacles=[]; sheep.y=groundY; sheep.vy=0; sheep.grounded=true;
+    running=true; over=false; ending=false; endingDone=false; overlay.style.display='none';
+    scoreEl.textContent='امتیاز: ۰'; lastTime=performance.now(); requestAnimationFrame(loop);
+  }
+  function endGame(){
+    running=false; over=true; best=Math.max(best,score); localStorage.setItem('sheepRunnerBest',best);
+    bestEl.textContent='رکورد: '+toFa(best);
+    panelTitle.textContent='اوه! برخورد کردی 🐑';
+    panelText.textContent='امتیازت '+toFa(score)+' بود. یه بار دیگه امتحان کن!';
+    startBtn.textContent='دوباره بازی کن'; overlay.style.display='grid';
+  }
+  let lastTime=0;
+  function finishAdventure() {
+    running=false; ending=true; endingStart=performance.now(); endingDone=false;
+    obstacles=[];
+    // The ending is a hands-off cutscene: remove the jump control immediately.
+    document.querySelector('.controls').style.display='none';
+    canvas.style.pointerEvents='none';
+    overlay.style.display='none';
+    requestAnimationFrame(endingLoop);
+  }
+  function endingLoop(now) {
+    if(!ending)return;
+    const t=(now-endingStart)/1000;
+    drawEndingScene(t);
+    if(t>=7.2 && !endingDone) {
+      endingDone=true; ending=false; over=true;
+      best=Math.max(best,3000);
+      try { localStorage.setItem('sheepRunnerBest',best); } catch(e) {}
+      bestEl.textContent='رکورد: '+toFa(best);
+      // Leave the final scene on screen. No restart or other game controls.
+      overlay.style.display='none';
+      return;
+    }
+    requestAnimationFrame(endingLoop);
+  }
+  function loop(now){
+    if(!running)return;
+    const dt=Math.min((now-lastTime)/16.67,2); lastTime=now; frame+=dt;
+    speed=Math.min(6+score*.018,12);
+    sheep.vy+=.72*dt; sheep.y+=sheep.vy*dt;
+    if(sheep.y>=groundY){sheep.y=groundY;sheep.vy=0;sheep.grounded=true;}
+    obstacles.forEach(o=>o.x-=speed*dt);
+    obstacles=obstacles.filter(o=>o.x>-60);
+    spawn-=dt;
+    if(spawn<=0){obstacles.push({x:W+20});spawn=65+Math.random()*65-Math.min(score*.12,20);}
+    // collision box leaves a little friendly margin
+    for(const o of obstacles){
+      if(o.x<sheep.x+29 && o.x+29>sheep.x-28 && sheep.y>groundY-53){endGame();break;}
+    }
+    if(!running){draw();return;}
+    score+=dt*.12;
+    if(score>=3000) {
+      score=3000; scoreEl.textContent='امتیاز: '+toFa(score);
+      finishAdventure(); return;
+    }
+    scoreEl.textContent='امتیاز: '+toFa(score);
+    clouds.forEach(c=>{c.x-=.35*dt;if(c.x<-70)c.x=W+50;});
+    draw(); requestAnimationFrame(loop);
+  }
+  startBtn.addEventListener('click',startGame);
+  document.getElementById('jumpBtn').addEventListener('pointerdown',e=>{e.preventDefault();jump();});
+  canvas.addEventListener('pointerdown',e=>{e.preventDefault();jump();});
+  window.addEventListener('keydown',e=>{if(e.code==='Space'||e.code==='ArrowUp'){e.preventDefault();jump();}});
+  draw();
+})();
+</script>
+</body>
+</html>
